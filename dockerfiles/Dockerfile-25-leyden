@@ -1,0 +1,61 @@
+#
+# Copyright © 2025 BellSoft (info@bell-sw.com)
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+#
+# Unless required by applicable law or agreed to in writing, software
+# distributed under the License is distributed on an "AS IS" BASIS,
+# WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+# See the License for the specific language governing permissions and
+# limitations under the License.
+#
+FROM bellsoft/alpaquita-linux-base:glibc AS mycurl
+
+RUN apk add curl tar
+
+FROM mycurl AS downloader
+
+RUN curl https://download.java.net/java/early_access/leyden/1/openjdk-26-leydenpremain+1_linux-x64_bin.tar.gz -o /java.tar.gz && \
+    cd / && tar -zxvf java.tar.gz && mv /jdk-26 /java && \
+    rm -f /java.tar.gz
+
+FROM bellsoft/alpaquita-linux-base:glibc AS builder
+ARG project
+
+WORKDIR /app
+COPY --from=downloader /java /java
+ADD ../pom.xml ./
+ADD ${project} /app/${project}
+ENV JAVA_HOME=/java \
+    project=${project}
+
+RUN cd ${project} && ./mvnw -Dmaven.test.skip=true clean package
+
+FROM bellsoft/alpaquita-linux-base:glibc AS optimizer
+ARG project
+
+WORKDIR /app
+COPY --from=builder /app/${project}/target/*.jar app.jar
+COPY --from=downloader /java /java
+ENV project=${project}
+
+RUN /java/bin/java -Djarmode=tools -jar app.jar extract --layers --destination extracted
+
+FROM mycurl
+
+WORKDIR /app
+
+COPY --from=downloader /java /java
+COPY --from=optimizer /app/extracted/dependencies/ ./
+COPY --from=optimizer /app/extracted/spring-boot-loader/ ./
+COPY --from=optimizer /app/extracted/snapshot-dependencies/ ./
+COPY --from=optimizer /app/extracted/application/ ./
+
+RUN /java/bin/java -XX:CacheDataStore=./application.cds \
+    -Dspring.context.exit=onRefresh -jar /app/app.jar
+
+ENTRYPOINT ["/java/bin/java", "-XX:CacheDataStore=./application.cds", "-jar", "/app/app.jar"]
