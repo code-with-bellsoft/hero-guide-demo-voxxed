@@ -21,7 +21,7 @@ The project consists of two main modules:
 
 ## Prerequisites
 
-- Java 23
+- Java 25
 - Docker and Docker Compose
 - OpenAI API key
 
